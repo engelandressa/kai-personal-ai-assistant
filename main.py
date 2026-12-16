@@ -1,15 +1,14 @@
 
+from src.memory.memory_manager import MemoryManager
+from src.memory.personal_memory import PersonalMemory
+from src.memory.conversation_memory import ConversationMemory
+from src.memory.database import KaiDatabase
+from src.models.ollama_client import OllamaClient
+from src.core.assistant import KaiAssistant
 import re
 
 APP_NAME = "KAI"
 APP_VERSION = "0.1.0"
-
-from src.core.assistant import KaiAssistant
-from src.models.ollama_client import OllamaClient
-from src.memory.database import KaiDatabase
-from src.memory.conversation_memory import ConversationMemory
-from src.memory.personal_memory import PersonalMemory
-from src.memory.memory_manager import MemoryManager
 
 
 def save_exchange(memory, user_input, response):
@@ -45,28 +44,45 @@ def main():
             continue
 
         try:
-            # Handle pending memory confirmation.
+            # 1. Handle pending memory confirmation
             if memory_manager.pending_memory is not None:
                 response = memory_manager.confirm_pending(user_input)
 
                 print(f"KAI: {response}")
-                save_exchange(memory, user_input, response)
                 continue
 
             normalized_input = user_input.lower().strip()
 
-            # List all saved personal memories.
+            # 2. List saved personal memories
             list_patterns = [
+                # English
                 r"what do you remember about me",
                 r"what do you know about me",
+                r"tell me what you remember about me",
                 r"show me my memories",
                 r"list my memories",
                 r"list memories",
+                r"what are my memories",
+                r"list what you know about me",
+
+                # Portuguese
+                r"quais informações você lembra",
                 r"quais informacoes voce lembra",
+                r"o que você lembra sobre mim",
                 r"o que voce lembra sobre mim",
+                r"o que você sabe sobre mim",
                 r"o que voce sabe sobre mim",
+                r"liste minhas memórias",
                 r"liste minhas memorias",
-                r"mostrar memorias"
+                r"mostrar memórias",
+                r"mostrar memorias",
+                r"liste o que sabe sobre mim",
+                r"liste o que você sabe sobre mim",
+                r"liste o que voce sabe sobre mim",
+                r"me diga o que você lembra sobre mim",
+                r"me diga o que voce lembra sobre mim",
+                r"mostre minhas memórias",
+                r"mostre minhas memorias"
             ]
 
             if any(
@@ -89,56 +105,74 @@ def main():
                     response = "I don't have any saved memories yet."
                     print(f"KAI: {response}")
 
-                save_exchange(memory, user_input, response)
                 continue
 
-            # Handle requests to forget or delete memories.
-            forget_pattern = (
-                r"^(?:please\s+)?"
-                r"(?:forget|delete|remove|esqueca|apague|remova)"
-                r"(?:\s+(?:memory|memoria))?"
-                r"\s*(\d+)?"
-                r"(?:\s+(?:that|about|sobre|de))?"
-                r"\s*(.*)$"
-            )
+            # 3. Handle memory deletion requests
 
-            forget_match = re.match(
-                forget_pattern,
-                normalized_input
-            )
+            # 3. Handle memory deletion requests
+            forget_patterns = [
+                # English: delete by ID
+                r"^(?:please\s+)?(?:forget|delete|remove)\s+(?:memory\s+)?(\d+)$",
+
+                # English: delete by description
+                r"^(?:please\s+)?(?:forget|delete|remove)\s+(?:that\s+)?(.+)$",
+
+                # Portuguese: delete by ID
+                r"^(?:por favor\s+)?(?:esqueça|esqueca|apague|remova)\s+(?:memória\s+|memoria\s+)?(\d+)$",
+
+                # Portuguese: delete by description
+                r"^(?:por favor\s+)?(?:esqueça|esqueca|apague|remova)\s+(.+)$"
+            ]
+
+            forget_match = None
+
+            for pattern in forget_patterns:
+                forget_match = re.match(
+                    pattern,
+                    normalized_input,
+                    re.IGNORECASE
+                )
+                if forget_match:
+                    break
 
             if forget_match:
-                memory_id = forget_match.group(1)
-                description = forget_match.group(2).strip()
+                first_group = forget_match.group(1).strip()
 
-                if memory_id:
-                    deleted = personal_memory.delete_memory(
-                        int(memory_id)
+                if first_group.isdigit():
+                    memory_id = int(first_group)
+
+                    selected = next(
+                        (
+                            item for item in personal_memory.get_memories()
+                            if item[0] == memory_id
+                        ),
+                        None
                     )
 
-                    if deleted:
-                        response = f"Memory {memory_id} deleted successfully."
+                    if selected:
+                        response = memory_manager.request_delete_confirmation(
+                            selected[0],
+                            selected[2]
+                        )
                     else:
-                        response = f"I couldn't find memory {memory_id}."
+                        response = (
+                            f"I couldn't find memory {memory_id}."
+                        )
 
-                elif description:
+                else:
+                    description = first_group
+
                     matches = personal_memory.search_memories(
                         description
                     )
 
                     if len(matches) == 1:
                         selected = matches[0]
-                        deleted = personal_memory.delete_memory(
-                            selected[0]
-                        )
 
-                        if deleted:
-                            response = (
-                                f"Memory deleted successfully: "
-                                f"{selected[2]}"
-                            )
-                        else:
-                            response = "I couldn't delete that memory."
+                        response = memory_manager.request_delete_confirmation(
+                            selected[0],
+                            selected[2]
+                        )
 
                     elif len(matches) > 1:
                         response = (
@@ -152,62 +186,37 @@ def main():
                     else:
                         response = "I couldn't find a matching memory."
 
-                else:
-                    response = (
-                        "Please specify a memory ID or describe "
-                        "what you want me to forget."
-                    )
-
                 print(f"KAI: {response}")
-                save_exchange(memory, user_input, response)
                 continue
 
-            # Handle explicit requests to remember information.
-            remember_pattern = (
-                r"^(?:please\s+)?"
-                r"(?:remember that|lembre-se de que|"
-                r"lembre que|guarde que)\s+(.+)$"
-            )
-
-            remember_match = re.match(
-                remember_pattern,
+            # 4. Detect, analyze and request confirmation for new memories
+            memory_response = memory_manager.process_message(
                 user_input,
-                re.IGNORECASE
+                ai
             )
 
-            if remember_match:
-                content = remember_match.group(1).strip()
-
-                response = memory_manager.request_confirmation(
-                    category="personal",
-                    content=content
-                )
+            if memory_response:
+                response = memory_response
 
                 print(f"KAI: {response}")
-                save_exchange(memory, user_input, response)
                 continue
 
-            # Search personal memories.
+            # 5. Retrieve relevant memories as conversational context
             matching_memories = personal_memory.search_memories(
                 user_input
             )
 
-            if matching_memories:
-                response = matching_memories[0][2]
-                print(f"KAI: You told me: {response}")
+            history = memory.get_history(limit=10)
 
-            else:
-                history = memory.get_history(limit=10)
-                saved_memories = personal_memory.get_memories()
+            response = ai.generate(
+                user_input,
+                history=history,
+                personal_memories=matching_memories
+            )
 
-                response = ai.generate(
-                    user_input,
-                    history=history,
-                    personal_memories=saved_memories
-                )
+            print(f"KAI: {response}")
 
-                print(f"KAI: {response}")
-
+            # 6. Save conversation
             save_exchange(memory, user_input, response)
 
         except Exception as error:

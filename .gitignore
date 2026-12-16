@@ -1,12 +1,22 @@
 @'
+# Ambientes virtuais Python
 .venv/
+
+# Cache e arquivos compilados do Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Variaveis de ambiente e segredos (mantem apenas o exemplo)
 .env
 .env.*
 !.env.example
+
+# Bancos de dados locais
 *.db
 *.sqlite3
+
+# Dados gerados e logs da aplicacao
 data/
 logs/
 '@ | Set-Content -Encoding utf8 .gitignore
